@@ -29,6 +29,16 @@
 #include "ui/panels.h"
 #include "ui/theme.h"
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
 using namespace hx;
 
 namespace {
@@ -56,6 +66,19 @@ struct TempDir {
         return p;
     }
 };
+
+// True when no handle on `path` is open in this process: another program could open it with no
+// sharing at all (a linker writing it, an editor that locks it). Windows only (elsewhere true).
+bool nobody_holds(const std::string& path) {
+#ifdef _WIN32
+    HANDLE h = CreateFileA(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    CloseHandle(h);
+#else
+    (void)path;
+#endif
+    return true;
+}
 
 Bytes pattern(size_t n, unsigned seed) {
     Bytes b(n);
@@ -689,4 +712,79 @@ TEST_CASE("app: Shift+Up / Shift+Down move the selected Bookmarks panel row") {
     h.frames(3);
     shift_key(ImGuiKey_UpArrow);
     CHECK(names() == "bac");
+}
+
+TEST_CASE("app: a closed tab releases its file; Reopen Closed Tab brings back the view and history") {
+    TempDir dir;
+    const std::string cfg = path_join(dir.path, "config");
+    const Bytes data = pattern(256 * 1024, 7);
+    const std::string a = dir.file("a.bin", data);
+    HeadlessApp h(cfg, {a});
+    REQUIRE(h.app->tabs.size() == 1);
+    h.action("Parser: PNG image");  // a parse job on a clone of the document
+    Document& d = *h.tab(0).doc;
+    const uint8_t x = uint8_t(data[0x100] ^ 0xFF);
+    REQUIRE(d.overwrite(0x100, &x, 1));
+    REQUIRE(d.undo());  // clean again, the edit is on the redo stack
+    REQUIRE_FALSE(d.dirty());
+    d.view().cursor = d.view().anchor = 0x1234;
+    h.frames(10);  // minimap scan, parse
+    CHECK_FALSE(nobody_holds(a));  // an open tab reads through its handle
+
+    h.action("Close Tab");
+    REQUIRE(h.app->tabs.empty());
+    REQUIRE(h.app->closed.size() == 1);
+    h.frames_until([&] { return h.app->retired_parses.empty() && h.app->retired_detects.empty(); });
+    CHECK(nobody_holds(a));
+
+    h.action("Reopen Closed Tab");
+    REQUIRE(h.app->tabs.size() == 1);
+    CHECK(h.app->closed.empty());
+    Document& r = *h.tab(0).doc;
+    CHECK(r.path() == a);
+    CHECK(r.view().cursor == 0x1234);
+    CHECK(r.view().parser == "PNG image");
+    CHECK_FALSE(r.dirty());
+    REQUIRE(r.can_redo());
+    REQUIRE(r.redo());
+    uint8_t b = 0;
+    REQUIRE(r.read(0x100, &b, 1) == 1);
+    CHECK(b == x);
+    CHECK(r.dirty());
+}
+
+TEST_CASE("app: Reopen Closed Tab after the file was replaced shows the new file") {
+    TempDir dir;
+    const std::string cfg = path_join(dir.path, "config");
+    const std::string a = dir.file("a.bin", pattern(4096, 8));
+    HeadlessApp h(cfg, {a});
+    REQUIRE(h.app->tabs.size() == 1);
+    h.frames(5);
+    h.action("Close Tab");
+    REQUIRE(h.app->tabs.empty());
+    const Bytes now = pattern(1000, 9);
+    dir.file("a.bin", now);  // e.g. rebuilt while the tab was closed (needs the file unlocked)
+    h.action("Reopen Closed Tab");
+    REQUIRE(h.app->tabs.size() == 1);
+    Document& r = *h.tab(0).doc;
+    REQUIRE(r.size() == now.size());
+    Bytes got(now.size());
+    REQUIRE(r.read(0, got.data(), got.size()) == got.size());
+    CHECK(got == now);
+    CHECK_FALSE(r.dirty());
+}
+
+TEST_CASE("app: Reopen Closed Tab of a deleted file reports it and keeps nothing") {
+    TempDir dir;
+    const std::string cfg = path_join(dir.path, "config");
+    const std::string a = dir.file("a.bin", pattern(4096, 10));
+    HeadlessApp h(cfg, {a});
+    REQUIRE(h.app->tabs.size() == 1);
+    h.action("Close Tab");
+    REQUIRE(os_remove(a));
+    std::string err;
+    run_named_action(*h.app, "Reopen Closed Tab", &err);
+    h.frames(2);
+    CHECK(h.app->tabs.empty());
+    CHECK(h.app->closed.empty());
 }

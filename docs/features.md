@@ -281,7 +281,9 @@ in `<config>/layout.ini` (View > Reset Layout rebuilds it).
   drops them without asking, unsaved edits included, and notes it in the console. Save them into
   the process first if you want to keep them. Disk / volume tabs are kept like files.
 - Closing a single **tab** with unsaved changes still asks Save / Discard / Cancel. A discarded
-  tab can be brought back with `Ctrl+Shift+T` until you quit.
+  tab can be brought back with `Ctrl+Shift+T` until you quit. A closed tab does not keep its file
+  open (other programs can overwrite or lock it); reopening it opens the file again, with its edits
+  and history on top (a file that changed meanwhile shows its new contents under them).
 - `<config>` is `%APPDATA%\Hexer` on Windows and `~/.config/hexer` on Linux (or
   `$XDG_CONFIG_HOME/hexer`). Hot exit can be switched off in Edit > Settings (or with
   `restore_session = false` in `settings.ini`).

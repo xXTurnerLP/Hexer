@@ -353,12 +353,30 @@ Tab* compare_b(App& app) {
     return find_tab(app, app.diff_b);
 }
 
+void save_tab_extras(Tab& t);
+void restore_tab_extras(App& app, Tab& t);
+
+// Closing parks a document hot exit can hold (ClosedTab): file handles must not outlive the tab.
+bool parkable(const Document& d) {
+    return d.target() != SourceKind::Process && !d.busy() && (!d.dirty() || d.hot_exit_safe());
+}
+
 void close_tab_now(App& app, int index) {
     if (index < 0 || index >= int(app.tabs.size())) return;
     std::unique_ptr<Tab> t = std::move(app.tabs[size_t(index)]);
     app.tabs.erase(app.tabs.begin() + index);
     t->ev = HexViewEvents{};
     const uint64_t id = t->doc->id();
+    ClosedTab c;
+    c.label = t->label;
+    c.path = t->path;
+    c.dirty = t->doc->dirty();
+    if (parkable(*t->doc)) {  // the tab's own view state goes with it, as in the session
+        save_tab_extras(*t);
+        app.disasm_panel.save_extras(*t->doc);
+        app.packets_panel.save_extras(*t->doc);
+        c.doc = std::make_unique<PersistedDoc>(t->doc->persist());
+    }
     app.strings_panel.forget(id);  // results are cheap to rescan; free the memory now
     app.packets_panel.forget(id);
     app.xor_panel.forget(id);
@@ -369,7 +387,25 @@ void close_tab_now(App& app, int index) {
     t->entropy_gen = t->entropy_pending_gen = UINT64_MAX;
     t->entropy_shown.reset();
     t->tail.enabled = false;
-    app.closed.push_back(std::move(t));  // keeps the Document: edits + history come back on reopen
+    if (c.doc) {
+        // Running parses hold a read-only clone of the document (and so its file): stop them and
+        // let them finish off the UI thread. Everything else of the tab goes with it now.
+        StructureState& st = t->st;
+        if (st.job) st.retired.push_back(std::move(st.job));
+        if (st.detect) st.retired_detect.push_back(std::move(st.detect));
+        for (auto& j : st.retired) {
+            j->cancel();
+            app.retired_parses.push_back(std::move(j));
+        }
+        for (auto& j : st.retired_detect) {
+            j->cancel();
+            app.retired_detects.push_back(std::move(j));
+        }
+        t.reset();
+    } else {
+        c.tab = std::move(t);  // keeps the Document: edits + history come back on reopen
+    }
+    app.closed.push_back(std::move(c));
     if (app.closed.size() > kMaxClosedTabs) app.closed.erase(app.closed.begin());
     app.insp_edit.end();
     app.st_edit.end();
@@ -417,11 +453,11 @@ void reopen_closed_tab(App& app) {
         return;
     }
     // Two Documents on one file would overwrite each other's bytes on save.
-    if (int open = tab_for_path(app, app.closed.back()->path); open >= 0) {
+    if (int open = tab_for_path(app, app.closed.back().path); open >= 0) {
         app.select_request = open;
         app.active = open;
-        const std::string label = app.closed.back()->label;
-        if (!app.closed.back()->doc->dirty()) {
+        const std::string label = app.closed.back().label;
+        if (!app.closed.back().dirty) {
             app.closed.pop_back();  // nothing unsaved in it: the open tab replaces it
             set_status(app, label + " is already open");
         } else {
@@ -429,11 +465,37 @@ void reopen_closed_tab(App& app) {
         }
         return;
     }
-    app.tabs.push_back(std::move(app.closed.back()));
+    ClosedTab c = std::move(app.closed.back());
     app.closed.pop_back();
-    app.active = int(app.tabs.size()) - 1;
-    app.select_request = app.active;
-    set_status(app, "Reopened " + app.tabs.back()->label);
+    if (c.tab) {
+        app.tabs.push_back(std::move(c.tab));
+        app.active = int(app.tabs.size()) - 1;
+        app.select_request = app.active;
+        set_status(app, "Reopened " + c.label);
+        return;
+    }
+    // A parked document: restored like a session tab (the file is opened again).
+    bool changed = false;
+    std::string err, note;
+    std::unique_ptr<Document> d = Document::restore(*c.doc, &changed, &err, &note);
+    if (!d) {
+        notify(app, err.empty() ? c.label + " could not be reopened" : err, true);
+        return;
+    }
+    const bool recovered = !c.doc->path.empty() && !d->has_path();
+    Tab& t = add_tab(app, std::move(d));
+    restore_tab_extras(app, t);
+    t.view.request_scroll_to(t.doc->view().cursor, false);
+    t.last_top_row = t.doc->view().top_row;
+    if (changed && c.doc->dirty)
+        notify(app, c.label + " changed on disk since it was closed; its edits were reapplied on top of the new contents",
+               false);
+    else if (recovered)
+        notify(app, c.label + " no longer exists; its edits were restored as an untitled document", false);
+    else if (!note.empty())
+        notify(app, note, false);
+    else
+        set_status(app, "Reopened " + c.label);
 }
 
 void switch_tab(App& app, int delta) {
@@ -4591,6 +4653,9 @@ void frame(App& app) {
     poll_io_errors(app);
     poll_scripts(app);
     if (Tab* t = active_tab(app); t && !t->doc->busy()) update_structure(app, *t);
+    std::erase_if(app.retired_parses, [](const std::unique_ptr<ParseJob>& j) { return j->done(); });
+    std::erase_if(app.retired_detects, [](const std::unique_ptr<DetectJob>& j) { return j->done(); });
+    if (!app.retired_parses.empty() || !app.retired_detects.empty()) app.wants_poll = true;
 
     draw_main_menu(app);
     draw_status_bar(app);  // side bar: must come before the dockspace

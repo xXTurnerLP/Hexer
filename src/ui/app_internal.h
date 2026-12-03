@@ -178,6 +178,18 @@ struct Tab {
     uint64_t split_restore = UINT64_MAX;
 };
 
+// A closed tab (File > Reopen Closed Tab). A document that hot exit can hold is parked as its
+// persisted state (edits, history, view, tab extras: Document::persist) and the tab is dropped, so
+// nothing keeps the file open; Reopen restores it like a session tab (Document::restore). `tab`
+// keeps the whole tab only when that is not possible (process memory, unsaved state persist()
+// cannot hold).
+struct ClosedTab {
+    std::unique_ptr<Tab> tab;
+    std::unique_ptr<PersistedDoc> doc;
+    std::string label, path;
+    bool dirty = false;
+};
+
 // ---- app-level state -----------------------------------------------------------------------
 
 // Single-line in-place editor used by the Inspector, Structure and Bookmarks tables.
@@ -269,7 +281,11 @@ struct App final : ScriptHost {
     std::vector<std::unique_ptr<Tab>> tabs;
     int active = -1;
     int select_request = -1;          // force-select this tab index next frame
-    std::vector<std::unique_ptr<Tab>> closed;  // reopen with Ctrl+Shift+T (max 20)
+    std::vector<ClosedTab> closed;    // reopen with Ctrl+Shift+T (max 20)
+    // Parse / detect jobs of closed tabs: cancelled, dropped once their worker has stopped (never
+    // joined on the UI thread while it runs).
+    std::vector<std::unique_ptr<ParseJob>> retired_parses;
+    std::vector<std::unique_ptr<DetectJob>> retired_detects;
     int untitled_counter = 0;
     std::vector<std::string> pending_open;     // drag & drop paths, processed next frame
     bool restoring = false;           // restore_session is adding the session's tabs (no auto-show)
