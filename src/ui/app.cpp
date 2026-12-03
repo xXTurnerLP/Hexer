@@ -1006,10 +1006,11 @@ void cut_selection(App& app) {
     set_status(app, "Cut " + std::to_string(len) + " bytes");
 }
 
-// Paste: a selection is replaced by the clipboard bytes (the size changes when they differ),
-// as in any editor; without one, insert mode inserts at the caret and overwrite mode overwrites
-// from it. Fixed-size targets (devices, process memory) and Paste Overwrite (`overwrite`, for
-// patching) always overwrite from the selection start / caret and keep the size.
+// Paste: insert mode replaces the selection (else inserts at the caret); overwrite mode
+// (size-preserving patching) overwrites from the selection start / caret, like typing does -
+// except over a selection of the whole file, which the clipboard bytes replace (Ctrl+A, Ctrl+V).
+// Fixed-size targets (devices, process memory) and Paste Overwrite (`overwrite`) always
+// overwrite and keep the size.
 void paste(App& app, bool overwrite = false) {
     Tab* t = active_tab(app);
     Document* d = usable_doc(app);
@@ -1043,7 +1044,8 @@ void paste(App& app, bool overwrite = false) {
     const uint64_t at = v.has_selection() ? v.sel_begin() : v.cursor;
     const uint64_t sel_len = v.sel_len();
     const bool keep_size = overwrite || d->fixed_size();
-    if (v.has_selection() && !keep_size)
+    const bool whole_file = v.has_selection() && at == 0 && sel_len == d->size();
+    if (v.has_selection() && !keep_size && (t->insert_mode || whole_file))
         ok = d->replace(at, sel_len, bytes.data(), bytes.size());
     else if (t->insert_mode && !keep_size)
         ok = d->insert(at, bytes.data(), bytes.size());
@@ -1057,7 +1059,7 @@ void paste(App& app, bool overwrite = false) {
     v.low_nibble = false;
     after_edit(*t);
     std::string msg = "Pasted " + std::to_string(bytes.size()) + " bytes" + (parsed_hex ? " (hex)" : " (text)");
-    if (sel_len && keep_size && sel_len != bytes.size())
+    if (sel_len && !t->insert_mode && (keep_size || !whole_file) && sel_len != bytes.size())
         msg += ", overwriting from the selection start (selection was " + std::to_string(sel_len) + " bytes)";
     set_status(app, msg, 6.0);
 }

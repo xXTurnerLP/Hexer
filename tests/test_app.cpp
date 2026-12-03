@@ -789,7 +789,7 @@ TEST_CASE("app: Reopen Closed Tab of a deleted file reports it and keeps nothing
     CHECK(h.app->closed.empty());
 }
 
-TEST_CASE("app: Paste replaces the selection; Paste Overwrite keeps the size") {
+TEST_CASE("app: Paste over the whole file replaces it; partial selections follow the mode") {
     static std::string clip;
     TempDir dir;
     const std::string cfg = path_join(dir.path, "config");
@@ -817,7 +817,16 @@ TEST_CASE("app: Paste replaces the selection; Paste Overwrite keeps the size") {
         REQUIRE(d.undo());  // one step
         CHECK(content() == data);
     }
-    SUBCASE("a selection smaller than the paste grows") {
+    SUBCASE("a partial selection in overwrite mode is overwritten from its start, size kept") {
+        d.view().anchor = 8;
+        d.view().cursor = 40;
+        h.action("Paste");
+        Bytes want = data;
+        std::memcpy(want.data() + 8, "\xDE\xAD\xBE\xEF", 4);
+        CHECK(content() == want);
+    }
+    SUBCASE("insert mode replaces a partial selection") {
+        t.insert_mode = true;
         d.view().anchor = 8;
         d.view().cursor = 10;
         h.action("Paste");

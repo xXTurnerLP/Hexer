@@ -36,8 +36,9 @@ Lua API see [scripting.md](scripting.md).
   Process tabs are not kept by hot exit; disks are, like files.
 - **Editing.** Overwrite or insert (toggle with `Ins`), delete, fill a selection, cut, copy and
   paste. Paste is lenient: `DE AD BE EF`, `0xde,0xad`, `\xde\xad` and `b64:...` all work.
-  Paste replaces the selection, whatever the sizes (`Ctrl+A`, `Ctrl+V` makes the file the clipboard
-  bytes); Paste Overwrite (`Ctrl+Shift+V`) overwrites from the selection start and keeps the size.
+  In insert mode a paste replaces the selection; in overwrite mode it overwrites from the selection
+  start and keeps the size, except when the whole file is selected: `Ctrl+A`, `Ctrl+V` makes the
+  file the clipboard bytes. Paste Overwrite (`Ctrl+Shift+V`) always overwrites and keeps the size.
   Disks and process memory cannot change size: there a paste always overwrites.
   Edited bytes are tinted amber.
 - **Full undo history.** `Ctrl+Z` / `Ctrl+Y` covers every content and bookmark change: typing,
@@ -301,7 +302,7 @@ in `<config>/layout.ini` (View > Reset Layout rebuilds it).
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
 | `Ctrl+Z` | Undo |
 | `Ctrl+Y` or `Ctrl+Shift+Z` | Redo |
-| `Ctrl+X` / `Ctrl+C` / `Ctrl+V` | Cut / copy / paste (a paste replaces the selection; without one it inserts or overwrites at the caret, by mode) |
+| `Ctrl+X` / `Ctrl+C` / `Ctrl+V` | Cut / copy / paste (insert mode replaces the selection; overwrite mode overwrites from its start, but a whole-file selection is replaced) |
 | `Ctrl+Shift+V` | Paste Overwrite: overwrite from the selection start / caret, file size kept (patching) |
 | `Ctrl+Shift+C` | Copy as (hex, C array, Python, Base64, escaped; `1`-`7` picks a format) |
 | `Ctrl+A` | Select all |
