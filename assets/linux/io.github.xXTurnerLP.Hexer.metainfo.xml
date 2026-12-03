@@ -30,6 +30,14 @@
   <url type="bugtracker">https://github.com/xXTurnerLP/Hexer/issues</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.1.4" date="2026-12-04">
+      <description>
+        <ul>
+          <li>Select All then Paste replaces the whole file with the pasted bytes; Paste Overwrite (Ctrl+Shift+V) overwrites without changing the size</li>
+          <li>A closed tab no longer keeps its file open and locked until Hexer exits</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.1.3" date="2026-11-11">
       <description>
         <ul>
