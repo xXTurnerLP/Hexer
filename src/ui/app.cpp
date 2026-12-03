@@ -1006,7 +1006,11 @@ void cut_selection(App& app) {
     set_status(app, "Cut " + std::to_string(len) + " bytes");
 }
 
-void paste(App& app) {
+// Paste: a selection is replaced by the clipboard bytes (the size changes when they differ),
+// as in any editor; without one, insert mode inserts at the caret and overwrite mode overwrites
+// from it. Fixed-size targets (devices, process memory) and Paste Overwrite (`overwrite`, for
+// patching) always overwrite from the selection start / caret and keep the size.
+void paste(App& app, bool overwrite = false) {
     Tab* t = active_tab(app);
     Document* d = usable_doc(app);
     if (!d) return;
@@ -1038,11 +1042,10 @@ void paste(App& app) {
     bool ok;
     const uint64_t at = v.has_selection() ? v.sel_begin() : v.cursor;
     const uint64_t sel_len = v.sel_len();
-    // Insert mode replaces the selection; overwrite mode (size-preserving patching) overwrites
-    // from the selection start, like typing does.
-    if (v.has_selection() && t->insert_mode)
+    const bool keep_size = overwrite || d->fixed_size();
+    if (v.has_selection() && !keep_size)
         ok = d->replace(at, sel_len, bytes.data(), bytes.size());
-    else if (t->insert_mode)
+    else if (t->insert_mode && !keep_size)
         ok = d->insert(at, bytes.data(), bytes.size());
     else
         ok = d->overwrite(at, bytes.data(), bytes.size());
@@ -1054,7 +1057,7 @@ void paste(App& app) {
     v.low_nibble = false;
     after_edit(*t);
     std::string msg = "Pasted " + std::to_string(bytes.size()) + " bytes" + (parsed_hex ? " (hex)" : " (text)");
-    if (sel_len && !t->insert_mode && sel_len != bytes.size())
+    if (sel_len && keep_size && sel_len != bytes.size())
         msg += ", overwriting from the selection start (selection was " + std::to_string(sel_len) + " bytes)";
     set_status(app, msg, 6.0);
 }
@@ -1988,6 +1991,7 @@ const Action kActions[] = {
     {"Copy", {C(ImGuiKey_C), 0}, [](App& a) { copy_default(a); }, has_doc, false, false},
     {"Copy As...", {CS(ImGuiKey_C), 0}, [](App& a) { a.req_copy_as = true; }, has_doc, false, false},
     {"Paste", {C(ImGuiKey_V), 0}, [](App& a) { paste(a); }, has_doc, false, false},
+    {"Paste Overwrite", {CS(ImGuiKey_V), 0}, [](App& a) { paste(a, true); }, has_doc, false, false},
     {"Select All", {C(ImGuiKey_A), 0}, [](App& a) { select_all(a); }, has_doc, false, false},
     {"Fill Selection...", {0, 0}, [](App& a) { a.req_fill = true; }, has_any_selection, false, false},
     // Multi-selection (also Alt+click / Alt+drag in the hex view; Esc there clears the extra ranges)
@@ -2238,6 +2242,7 @@ void draw_edit_menu(App& app) {
         ImGui::EndMenu();
     }
     menu_action(app, "Paste");
+    menu_action(app, "Paste Overwrite");
     ImGui::Separator();
     menu_action(app, "Select All");
     menu_action(app, "Fill Selection...");
@@ -2750,6 +2755,7 @@ void draw_hex_context_menu(App& app) {
         ImGui::EndMenu();
     }
     menu_action(app, "Paste");
+    menu_action(app, "Paste Overwrite");
     ImGui::Separator();
     menu_action(app, "Select All");
     menu_action(app, "Fill Selection...");

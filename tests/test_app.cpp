@@ -788,3 +788,56 @@ TEST_CASE("app: Reopen Closed Tab of a deleted file reports it and keeps nothing
     CHECK(h.app->tabs.empty());
     CHECK(h.app->closed.empty());
 }
+
+TEST_CASE("app: Paste replaces the selection; Paste Overwrite keeps the size") {
+    static std::string clip;
+    TempDir dir;
+    const std::string cfg = path_join(dir.path, "config");
+    const Bytes data = pattern(64, 11);
+    const std::string a = dir.file("a.bin", data);
+    HeadlessApp h(cfg, {a});
+    REQUIRE(h.app->tabs.size() == 1);
+    ImGui::GetPlatformIO().Platform_GetClipboardTextFn = [](ImGuiContext*) { return clip.c_str(); };
+    ImGui::GetPlatformIO().Platform_SetClipboardTextFn = [](ImGuiContext*, const char* t) { clip = t; };
+    Tab& t = h.tab(0);
+    Document& d = *t.doc;
+    REQUIRE_FALSE(t.insert_mode);  // the default: overwrite mode
+    auto content = [&] {
+        Bytes b(size_t(d.size()));
+        d.read(0, b.data(), b.size());
+        return b;
+    };
+    clip = "DE AD BE EF";
+
+    SUBCASE("Select All + Paste: the file becomes the clipboard bytes") {
+        h.action("Select All");
+        h.action("Paste");
+        CHECK(content() == Bytes{0xDE, 0xAD, 0xBE, 0xEF});
+        CHECK(d.view().cursor == 4);
+        REQUIRE(d.undo());  // one step
+        CHECK(content() == data);
+    }
+    SUBCASE("a selection smaller than the paste grows") {
+        d.view().anchor = 8;
+        d.view().cursor = 10;
+        h.action("Paste");
+        Bytes want = data;
+        want.erase(want.begin() + 8, want.begin() + 10);
+        want.insert(want.begin() + 8, {0xDE, 0xAD, 0xBE, 0xEF});
+        CHECK(content() == want);
+    }
+    SUBCASE("no selection in overwrite mode overwrites at the caret") {
+        d.view().anchor = d.view().cursor = 8;
+        h.action("Paste");
+        Bytes want = data;
+        std::memcpy(want.data() + 8, "\xDE\xAD\xBE\xEF", 4);
+        CHECK(content() == want);
+    }
+    SUBCASE("Paste Overwrite over a selection overwrites from its start, size kept") {
+        h.action("Select All");
+        h.action("Paste Overwrite");
+        Bytes want = data;
+        std::memcpy(want.data(), "\xDE\xAD\xBE\xEF", 4);
+        CHECK(content() == want);
+    }
+}
