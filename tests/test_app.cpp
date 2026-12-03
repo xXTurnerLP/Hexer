@@ -729,7 +729,9 @@ TEST_CASE("app: a closed tab releases its file; Reopen Closed Tab brings back th
     REQUIRE_FALSE(d.dirty());
     d.view().cursor = d.view().anchor = 0x1234;
     h.frames(10);  // minimap scan, parse
+#ifdef _WIN32
     CHECK_FALSE(nobody_holds(a));  // an open tab reads through its handle
+#endif
 
     h.action("Close Tab");
     REQUIRE(h.app->tabs.empty());

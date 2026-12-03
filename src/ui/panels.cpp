@@ -1404,6 +1404,14 @@ struct BookmarkChange {
     std::vector<uint8_t> bytes;       // Bytes: written over the bookmark's bytes
 };
 
+BookmarkChange bm_change(BookmarkChange::Kind kind, uint64_t doc, size_t index) {
+    BookmarkChange c;
+    c.kind = kind;
+    c.doc = doc;
+    c.index = index;
+    return c;
+}
+
 // The editable cells of a bookmark row (InlineEdit row = bookmark index * kBmFieldCount + field).
 enum BmField { kBmName, kBmNote, kBmOffset, kBmLength, kBmBytes, kBmFieldCount };
 constexpr uint64_t kBmEditMaxBytes = 4096;  // longer bookmarks' bytes are edited in the hex view
@@ -1531,7 +1539,7 @@ void bookmark_context_menu(App& app, Tab& t, const Bookmark& b, size_t i, Bookma
     const size_t n = d.view().bookmarks.size();
     auto move_item = [&](const char* label, size_t to, bool enabled) {
         if (ImGui::MenuItem(label, nullptr, false, enabled)) {
-            change = {BookmarkChange::Move, d.id(), i};
+            change = bm_change(BookmarkChange::Move, d.id(), i);
             change.to = to;
         }
     };
@@ -1540,7 +1548,7 @@ void bookmark_context_menu(App& app, Tab& t, const Bookmark& b, size_t i, Bookma
     move_item("Move to top", 0, i > 0);
     move_item("Move to bottom", n - 1, i + 1 < n);
     ImGui::Separator();
-    if (ImGui::MenuItem("Delete")) change = {BookmarkChange::Remove, d.id(), i};
+    if (ImGui::MenuItem("Delete")) change = bm_change(BookmarkChange::Remove, d.id(), i);
     close_popup_on_escape();
     ImGui::EndPopup();
 }
@@ -1596,7 +1604,7 @@ void bookmark_cell(App& app, Tab& t, const Bookmark& b, size_t i, int field, boo
             if (pl && pl->IsDataType(kBmDragType) && pl->DataSize == int(sizeof drag))
                 std::memcpy(&drag, pl->Data, sizeof drag);
             if (drag.doc == d.id() && drag.index != i && ImGui::AcceptDragDropPayload(kBmDragType)) {
-                change = {BookmarkChange::Move, d.id(), drag.index};  // other files' rows are no target
+                change = bm_change(BookmarkChange::Move, d.id(), drag.index);  // other files' rows are no target
                 change.to = i;
             }
             ImGui::EndDragDropTarget();
@@ -1670,7 +1678,7 @@ void draw_bookmark_rows(App& app, Tab& t, BookmarkChange& change) {
             }
             ImGui::PopFont();
             ImGui::TableSetColumnIndex(5);
-            if (ImGui::SmallButton("x")) change = {BookmarkChange::Remove, d.id(), i};
+            if (ImGui::SmallButton("x")) change = bm_change(BookmarkChange::Remove, d.id(), i);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Delete bookmark (undoable)");
             ImGui::PopID();
         }
@@ -1933,7 +1941,7 @@ void draw_bookmarks_panel(App& app) {
         if ((up || down) && i != SIZE_MAX) {
             const size_t to = up ? i - 1 : i + 1;
             if (i < d->view().bookmarks.size() && (up ? i > 0 : to < d->view().bookmarks.size())) {
-                change = {BookmarkChange::Move, d->id(), i};
+                change = bm_change(BookmarkChange::Move, d->id(), i);
                 change.to = to;
             }
         }
