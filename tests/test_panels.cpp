@@ -337,7 +337,9 @@ TEST_CASE("panels: Packets filter box: expressions, inline error, previous filte
     REQUIRE(panel.row_pos(1, x, y));
     gui.click(ImVec2(x, y));
     CHECK(panel.selected_packet(id) == 8);
-    CHECK_FALSE(panel.wants_frames());
+    // Frames are wanted while any worker runs (also the Stream column's conversation job, which
+    // may still be busy on a slow machine); once they are done the panel goes idle.
+    wait_for(gui, [&] { return !panel.wants_frames(); });
 
     // Empty text: no filter.
     gui.click(ImVec2(fx, fy));
